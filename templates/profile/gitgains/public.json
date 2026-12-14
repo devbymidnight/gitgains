@@ -1,0 +1,15 @@
+{
+  "kind": "gitgains-public-snapshot",
+  "schemaVersion": 1,
+  "rulesVersion": 1,
+  "rendererVersion": "0.1.0",
+  "asOfDate": "2026-12-11",
+  "theme": "midnight",
+  "border": true,
+  "widgets": [
+    {
+      "kind": "statistics",
+      "metrics": [{ "id": "total-workouts", "value": 12, "label": "Workouts" }]
+    }
+  ]
+}

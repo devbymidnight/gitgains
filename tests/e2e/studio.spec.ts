@@ -1,0 +1,51 @@
+import { expect, test } from "@playwright/test";
+
+test("private-by-default logging, reload, review and repeated updates", async ({ page }, testInfo) => {
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Log a workout" })).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "Share total workouts" })).not.toBeChecked();
+  await expect(page.getByRole("button", { name: "Copy public update" })).toBeDisabled();
+  await page.getByRole("button", { name: "Log completed workout" }).click();
+  await expect(page.getByText("1 total", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("1 total", { exact: true })).toBeVisible();
+  await page.getByRole("checkbox", { name: "Share total workouts" }).click();
+  await expect(page.getByRole("checkbox", { name: "Share total workouts" })).toBeChecked();
+  await expect(page.getByRole("img", { name: /1 completed workouts/ })).toBeVisible();
+  await page.getByRole("button", { name: "Public JSON", exact: true }).click();
+  const json = page.getByLabel("Public snapshot JSON");
+  await expect(json).not.toContainText("categoryIds");
+  await expect(json).not.toContainText("bodyweight");
+  await page.getByRole("checkbox", { name: /I reviewed this exact/ }).check();
+  await expect(page.getByRole("button", { name: "Copy public update" })).toBeEnabled();
+  await page.getByRole("button", { name: "GitHub Light", exact: true }).click();
+  await expect(page.getByRole("checkbox", { name: /I reviewed this exact/ })).not.toBeChecked();
+  await expect(page.getByRole("button", { name: "Copy public update" })).toBeDisabled();
+  page.on("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Log completed workout" }).click();
+  await expect(page.getByText("2 total", { exact: true })).toBeVisible();
+  await page.getByRole("checkbox", { name: /I reviewed this exact/ }).check();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "SVG", exact: true }).click();
+  expect((await download).suggestedFilename()).toBe("gitgains-statistics.svg");
+  await expect(page.getByText("SVG downloaded — upload and commit pending.", { exact: false })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.getByRole("button", { name: "Widget", exact: true }).click();
+  await page.screenshot({ path: testInfo.outputPath("studio.png"), fullPage: true });
+});
+
+test("backup roundtrip resets public selection and invalid import is non-destructive", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Log completed workout" }).click();
+  const backupDownload = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export private backup" }).click();
+  const backup = await backupDownload;
+  const backupPath = await backup.path();
+  await page.getByLabel("Import private backup", { exact: true }).setInputFiles({ name: "bad.json", mimeType: "application/json", buffer: Buffer.from('{"kind":"broken"}') });
+  await expect(page.getByRole("alert").filter({ hasText: "Unsupported or invalid backup" })).toBeVisible();
+  await expect(page.getByText("1 total", { exact: true })).toBeVisible();
+  await page.getByLabel("Import private backup", { exact: true }).setInputFiles(backupPath!);
+  await expect(page.getByRole("heading", { name: "Replace local data?" })).toBeVisible();
+  await page.getByRole("button", { name: "Replace local data", exact: true }).click();
+  await expect(page.getByRole("checkbox", { name: "Share total workouts" })).not.toBeChecked();
+});

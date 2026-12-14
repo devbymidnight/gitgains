@@ -1,0 +1,96 @@
+name: Update GitGains widget
+
+on:
+  push:
+    paths:
+      - gitgains/public.json
+      - gitgains/render-public.mjs
+      - .github/workflows/gitgains.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gitgains-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  render:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      source: ${{ steps.source.outputs.sha }}
+      renderer: ${{ steps.source.outputs.renderer }}
+      workflow: ${{ steps.source.outputs.workflow }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - id: source
+        name: Record input versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -L gitgains
+          test ! -L gitgains/public.json
+          test ! -L gitgains/render-public.mjs
+          echo "sha=$(git rev-parse HEAD:gitgains/public.json)" >> "$GITHUB_OUTPUT"
+          echo "renderer=$(git rev-parse HEAD:gitgains/render-public.mjs)" >> "$GITHUB_OUTPUT"
+          echo "workflow=$(git rev-parse HEAD:.github/workflows/gitgains.yml)" >> "$GITHUB_OUTPUT"
+      - name: Validate public snapshot and render
+        run: node gitgains/render-public.mjs gitgains/public.json "$RUNNER_TEMP/gitgains-rendered"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gitgains-widget
+          path: ${{ runner.temp }}/gitgains-rendered/gitgains-statistics.svg
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: render
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: gitgains-widget
+          path: ${{ runner.temp }}/gitgains-artifact
+      - name: Publish only when the reviewed inputs still match
+        shell: bash
+        env:
+          EXPECTED_SOURCE: ${{ needs.render.outputs.source }}
+          EXPECTED_RENDERER: ${{ needs.render.outputs.renderer }}
+          EXPECTED_WORKFLOW: ${{ needs.render.outputs.workflow }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD:gitgains/public.json)" = "$EXPECTED_SOURCE"
+          test "$(git rev-parse HEAD:gitgains/render-public.mjs)" = "$EXPECTED_RENDERER"
+          test "$(git rev-parse HEAD:.github/workflows/gitgains.yml)" = "$EXPECTED_WORKFLOW"
+          test -d gitgains && test ! -L gitgains
+          target=gitgains/gitgains-statistics.svg
+          artifact="$RUNNER_TEMP/gitgains-artifact/gitgains-statistics.svg"
+          test -f "$artifact" && test ! -L "$artifact"
+          test "$(wc -c < "$artifact")" -le 1048576
+          test ! -L "$target"
+          if [ -e "$target" ]; then test -f "$target"; fi
+          cp -- "$artifact" "$target"
+          git add -- "$target"
+          if git diff --cached --quiet -- "$target"; then
+            echo 'Widget is unchanged; no commit needed.'
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git -c core.hooksPath=/dev/null commit -m 'chore: update GitGains widget' -- "$target"
+          git push
